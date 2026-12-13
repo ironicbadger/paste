@@ -2,24 +2,16 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	jose "github.com/go-jose/go-jose/v4"
-	"golang.org/x/oauth2"
 )
 
 func fixture(t *testing.T) *app {
@@ -28,7 +20,7 @@ func fixture(t *testing.T) *app {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { db.Close() })
-	return &app{db: db, public: "https://paste.ktz.cloud", issuer: "https://issuer.test", allowed: allow(" alex, bob ")}
+	return &app{db: db, public: "https://paste.ktz.cloud", issuer: "tailscale", allowed: allow(" alex, bob ")}
 }
 func (a *app) call(method, path, data, sid string) *httptest.ResponseRecorder {
 	base := a.public
@@ -166,71 +158,16 @@ func TestRestart(t *testing.T) {
 	}
 }
 
-// Local test issuer. Never included in the shipped binary.
+// Two independent TLS listeners, with a simulated WhoIs response.
 func TestBrowser(t *testing.T) {
 	if os.Getenv("BROWSER_TEST") != "1" {
 		t.Skip("set BROWSER_TEST=1 with playwright installed")
 	}
 	a := fixture(t)
-	key, e := rsa.GenerateKey(rand.Reader, 2048)
-	if e != nil {
-		t.Fatal(e)
-	}
-	jwk := jose.JSONWebKey{Key: &key.PublicKey, KeyID: "local", Algorithm: "RS256", Use: "sig"}
-	signer, e := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, (&jose.SignerOptions{}).WithHeader("kid", "local"))
-	if e != nil {
-		t.Fatal(e)
-	}
-	var grants sync.Map
-	mux := http.NewServeMux()
-	idp := httptest.NewServer(mux)
-	defer idp.Close()
-	a.issuer = idp.URL
-	a.clientID = "test"
-	a.secret = "local"
-	a.client = idp.Client()
-	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
-		send(w, map[string]string{"issuer": idp.URL, "authorization_endpoint": idp.URL + "/auth", "token_endpoint": idp.URL + "/token", "jwks_uri": idp.URL + "/keys"})
-	})
-	mux.HandleFunc("/keys", func(w http.ResponseWriter, r *http.Request) {
-		send(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{jwk}})
-	})
-	mux.HandleFunc("/auth", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		c := rand.Text()
-		if r.FormValue("sub") == "" {
-			w.Header().Set("Content-Type", "text/html")
-			io.WriteString(w, `<form method="post"><button name="sub" value="alex">Alex</button><button name="sub" value="eve">Eve</button></form>`)
-			return
-		}
-		if q.Get("redirect_uri") != a.public+"/callback" {
-			fail(w, 400)
-			return
-		}
-		q.Set("sub", r.FormValue("sub"))
-		grants.Store(c, q)
-		http.Redirect(w, r, a.public+"/callback?code="+c+"&state="+q.Get("state"), 303)
-	})
-	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
-		v, ok := grants.LoadAndDelete(r.FormValue("code"))
-		if !ok {
-			fail(w, 403)
-			return
-		}
-		q := v.(url.Values)
-		if oauth2.S256ChallengeFromVerifier(r.FormValue("code_verifier")) != q.Get("code_challenge") {
-			fail(w, 403)
-			return
-		}
-		claims, _ := json.Marshal(map[string]any{"sub": q.Get("sub"), "aud": "test", "iss": idp.URL, "exp": time.Now().Unix() + 300, "iat": time.Now().Unix(), "nonce": q.Get("nonce")})
-		obj, _ := signer.Sign(claims)
-		tok, _ := obj.CompactSerialize()
-		send(w, map[string]string{"access_token": "test", "token_type": "Bearer", "id_token": tok})
-	})
 	site := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { a.handler().ServeHTTP(w, r) }))
 	a.public = "https://" + site.Listener.Addr().String()
 	site.StartTLS()
-	probe := httptest.NewTLSServer(a.probeHandler(func(context.Context, string) (string, bool) { return "Alex", true }))
+	probe := httptest.NewTLSServer(a.probeHandler(func(context.Context, string) (identity, bool) { return identity{"alex", "Alex", 1}, true }))
 	defer probe.Close()
 	a.probe.Store(probe.URL)
 	defer site.Close()
@@ -294,7 +231,9 @@ func TestOneOrigin(t *testing.T) {
 
 func TestPresence(t *testing.T) {
 	a := fixture(t)
-	h := a.probeHandler(func(_ context.Context, addr string) (string, bool) { return "Alex", addr == "100.64.0.10:9000" })
+	h := a.probeHandler(func(_ context.Context, addr string) (identity, bool) {
+		return identity{"alex", "Alex", 1}, addr == "100.64.0.10:9000"
+	})
 	for _, tc := range []struct {
 		origin, path, addr string
 		want               int
@@ -315,5 +254,80 @@ func TestPresence(t *testing.T) {
 	}
 	if a.call("GET", "/presence", "", "").Code != 404 {
 		t.Fatal("probe exposed on public listener")
+	}
+}
+
+func TestTailnetLogin(t *testing.T) {
+	a := fixture(t)
+	a.allowed = allow("alex@example.com")
+	user := identity{"alex@example.com", "Alex", 101}
+	private := a.probeHandler(func(_ context.Context, addr string) (identity, bool) { return user, addr == "100.64.0.10:1234" })
+	post := func(handler http.Handler, path, data, secret, addr string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", path, strings.NewReader(data))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", a.public)
+		r.Header.Set("X-Forwarded-For", "100.64.0.10")
+		r.Header.Set("Tailscale-User-Login", "alex@example.com")
+		r.RemoteAddr = addr
+		r.AddCookie(&http.Cookie{Name: "__Host-login", Value: secret})
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	issue := func(addr string, want int) string {
+		t.Helper()
+		w := post(private, "/ticket", "binding="+binding("secret"), "", addr)
+		if w.Code != want {
+			t.Fatalf("ticket: got %d want %d", w.Code, want)
+		}
+		var v struct{ Ticket string }
+		if want == 200 && (json.Unmarshal(w.Body.Bytes(), &v) != nil || v.Ticket == "") {
+			t.Fatal("missing ticket")
+		}
+		return v.Ticket
+	}
+	redeem := func(code, secret string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := post(a.handler(), a.public+"/login", "ticket="+code, secret, "192.0.2.1:1234")
+		if w.Code != want {
+			t.Fatalf("login: got %d want %d", w.Code, want)
+		}
+		return w
+	}
+	const peer = "100.64.0.10:1234"
+	if post(a.handler(), a.public+"/ticket", "binding="+binding("secret"), "", peer).Code != 404 {
+		t.Fatal("public ticket issuer")
+	}
+	issue("192.0.2.1:1234", 403)
+	user.login = "eve@example.com"
+	issue(peer, 403)
+	user.login = "alex@example.com"
+	code := issue(peer, 200)
+	redeem(code, "wrong", 403)
+	w := redeem(code, "secret", 204)
+	redeem(code, "secret", 403)
+	var sid string
+	for _, c := range w.Result().Cookies() {
+		if c.Name == "__Host-sid" {
+			sid = c.Value
+		}
+	}
+	if sid == "" || a.call("GET", "/library", "", sid).Code != 200 {
+		t.Fatal("missing session")
+	}
+	user.id = 102
+	issue(peer, 403)
+	user.id = 101
+	code = issue(peer, 200)
+	if _, err := a.db.Exec("UPDATE ticket SET expires=1"); err != nil {
+		t.Fatal(err)
+	}
+	redeem(code, "secret", 403)
+	code = issue(peer, 200)
+	a.allowed = nil
+	redeem(code, "secret", 403)
+	issue(peer, 403)
+	if a.call("GET", "/library", "", sid).Code != 403 {
+		t.Fatal("removed user retained access")
 	}
 }

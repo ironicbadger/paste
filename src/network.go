@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"log"
 	"net/http"
 	"strings"
@@ -10,7 +12,7 @@ import (
 	"tailscale.com/tsnet"
 )
 
-// The listener is tailnet-only. It never serves paste data or sets a session.
+// Only this tsnet listener can mint sign-in tickets. Never trust proxy headers.
 func (a *app) serveProbe(ts *tsnet.Server) {
 	for {
 		ln, err := ts.ListenTLS("tcp", ":443")
@@ -19,18 +21,19 @@ func (a *app) serveProbe(ts *tsnet.Server) {
 			lc, e := ts.LocalClient()
 			if len(domains) > 0 && e == nil {
 				a.probe.Store("https://" + strings.TrimSuffix(domains[0], "."))
-				err = server(a.probeHandler(func(ctx context.Context, addr string) (string, bool) {
+				err = server(a.probeHandler(func(ctx context.Context, addr string) (identity, bool) {
 					peer, err := lc.WhoIs(ctx, addr)
 					if err != nil || peer == nil || peer.Node == nil {
-						return "", false
+						return identity{}, false
 					}
-					if len(peer.Node.Tags) == 0 && peer.UserProfile != nil {
-						parts := strings.Fields(peer.UserProfile.DisplayName)
-						if len(parts) > 0 && !strings.Contains(parts[0], "@") {
-							return parts[0], true
-						}
+					if peer.Node.IsTagged() || peer.Node.Sharer != 0 || peer.UserProfile == nil || peer.UserProfile.ID == 0 || peer.UserProfile.ID != peer.Node.User || !validSub(peer.UserProfile.LoginName) {
+						return identity{}, false
 					}
-					return "", true
+					user := identity{login: peer.UserProfile.LoginName, id: int64(peer.UserProfile.ID)}
+					if parts := strings.Fields(peer.UserProfile.DisplayName); len(parts) > 0 && !strings.Contains(parts[0], "@") {
+						user.name = parts[0]
+					}
+					return user, true
 				})).Serve(ln)
 				a.probe.Store("")
 			}
@@ -41,43 +44,68 @@ func (a *app) serveProbe(ts *tsnet.Server) {
 	}
 }
 
-func (a *app) probeHandler(known func(context.Context, string) (string, bool)) http.Handler {
+type identity struct {
+	login, name string
+	id          int64
+}
+
+func (a *app) probeHandler(known func(context.Context, string) (identity, bool)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/presence" || r.Header.Get("Origin") != a.public {
+		if (r.URL.Path != "/presence" && r.URL.Path != "/ticket") || r.Header.Get("Origin") != a.public {
 			fail(w, 404)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Access-Control-Allow-Origin", a.public)
 		if r.Method == "OPTIONS" {
-			w.Header().Set("Access-Control-Allow-Methods", "GET")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
 			w.Header().Set("Access-Control-Allow-Private-Network", "true")
 			w.WriteHeader(204)
 			return
 		}
-		if r.Method != "GET" {
-			fail(w, 405)
-			return
-		}
-		name, ok := known(r.Context(), r.RemoteAddr)
-		if !ok {
+		user, ok := known(r.Context(), r.RemoteAddr)
+		if !ok || user.id == 0 || !a.allowed[user.login] {
 			fail(w, 403)
 			return
 		}
-		send(w, map[string]string{"name": name})
+		if r.Method == "GET" && r.URL.Path == "/presence" {
+			send(w, map[string]string{"name": user.name})
+			return
+		}
+		if r.Method != "POST" || r.URL.Path != "/ticket" {
+			fail(w, 405)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 256)
+		binding := r.PostFormValue("binding")
+		if b, err := hex.DecodeString(binding); err != nil || len(b) != 32 {
+			fail(w, 400)
+			return
+		}
+		// A recycled login name must never inherit someone else's library.
+		if _, err := a.db.Exec("INSERT INTO identity_pin VALUES(?,?) ON CONFLICT(login) DO NOTHING", user.login, user.id); err != nil {
+			fail(w, 500)
+			return
+		}
+		var pinned int64
+		if err := a.db.QueryRow("SELECT user_id FROM identity_pin WHERE login=?", user.login).Scan(&pinned); err != nil || pinned != user.id {
+			fail(w, 403)
+			return
+		}
+		ticket := rand.Text()
+		if _, err := a.db.Exec("INSERT INTO ticket VALUES(?,?,?,?)", ticket, binding, user.login, time.Now().Unix()+30); err != nil {
+			fail(w, 500)
+			return
+		}
+		send(w, map[string]string{"ticket": ticket})
 	})
 }
-
-func (a *app) landing(w http.ResponseWriter, status int, subject string) {
+func (a *app) landing(w http.ResponseWriter) {
 	probe, _ := a.probe.Load().(string)
 	h := w.Header()
 	if probe != "" {
 		h.Set("Content-Security-Policy", strings.Replace(h.Get("Content-Security-Policy"), "connect-src 'self'", "connect-src 'self' "+probe, 1))
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
-	render(w, "landing.html", struct {
-		Probe, Subject string
-		Status         int
-	}{probe, subject, status})
+	render(w, "landing.html", struct{ Probe string }{probe})
 }

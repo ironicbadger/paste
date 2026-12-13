@@ -3,9 +3,6 @@ module ktz-paste
 go 1.27.4
 
 require (
-	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/go-jose/go-jose/v4 v4.1.8
-	golang.org/x/oauth2 v0.38.0
 	modernc.org/sqlite v1.64.0
 	tailscale.com v1.106.5
 )
@@ -50,6 +47,7 @@ require (
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/exp v0.0.0-20260908205506-85c1c2202aba // indirect
 	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect

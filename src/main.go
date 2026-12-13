@@ -26,11 +26,11 @@ var files embed.FS
 var pages = template.Must(template.ParseFS(files, "*.html"))
 
 type app struct {
-	probe                            atomic.Value
-	db                               *sql.DB
-	public, issuer, clientID, secret string
-	client                           *http.Client
-	allowed                          map[string]bool
+	probe          atomic.Value
+	db             *sql.DB
+	public, issuer string
+
+	allowed map[string]bool
 }
 type Paste struct {
 	ID, Title, Body, Lang string
@@ -53,7 +53,8 @@ func openDB(path string) (*sql.DB, error) {
 	_, err = db.Exec(`PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;
  CREATE TABLE IF NOT EXISTS paste(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL,lang TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,burn INTEGER NOT NULL,issuer TEXT NOT NULL,owner TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS session(id TEXT PRIMARY KEY,issuer TEXT,sub TEXT,csrf TEXT,expires INTEGER);
- CREATE TABLE IF NOT EXISTS login(id TEXT PRIMARY KEY,state TEXT,nonce TEXT,verifier TEXT,expires INTEGER);`)
+ CREATE TABLE IF NOT EXISTS identity_pin(login TEXT PRIMARY KEY,user_id INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS ticket(id TEXT PRIMARY KEY,binding TEXT NOT NULL,login TEXT NOT NULL,expires INTEGER NOT NULL);`)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -61,7 +62,7 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 func (a *app) clean() {
-	for _, t := range []string{"session", "login", "paste"} {
+	for _, t := range []string{"session", "ticket", "paste"} {
 		if _, err := a.db.Exec("DELETE FROM "+t+" WHERE expires>0 AND expires<=?", time.Now().Unix()); err != nil {
 			log.Print("expiry cleanup failed")
 		}
@@ -76,7 +77,7 @@ func main() {
 	db, err := openDB(filepath.Join(dir, "paste.db"))
 	must(err)
 	defer db.Close()
-	a := &app{db: db, public: origin("PUBLIC_URL"), issuer: origin("OIDC_ISSUER"), clientID: required("OIDC_CLIENT_ID"), secret: required("OIDC_CLIENT_SECRET"), allowed: allow(os.Getenv("PASTE_ALLOWED_USERS"))}
+	a := &app{db: db, public: origin("PUBLIC_URL"), issuer: "tailscale", allowed: allow(os.Getenv("PASTE_ALLOWED_USERS"))}
 	if len(a.allowed) == 0 {
 		log.Print("Editor access denied to all users until PASTE_ALLOWED_USERS is configured")
 	}
@@ -89,8 +90,7 @@ func main() {
 
 	ts := &tsnet.Server{Dir: filepath.Join(dir, "tailscale"), Hostname: required("TS_HOSTNAME"), AuthKey: os.Getenv("TS_AUTHKEY")}
 	defer ts.Close()
-	a.client = ts.HTTPClient()
-	a.client.Timeout = 15 * time.Second
+
 	go a.serveProbe(ts)
 	must(server(a.handler()).ListenAndServe())
 }
@@ -132,9 +132,10 @@ func (a *app) handler() http.Handler {
 	m := http.NewServeMux()
 	expected := a.public
 
-	m.HandleFunc("GET /callback", a.callback)
-	m.HandleFunc("GET /signed-out", func(w http.ResponseWriter, r *http.Request) { a.landing(w, 200, "") })
-	for _, pattern := range []string{"GET /signin", "GET /login", "GET /{$}", "GET /new", "GET /manage", "GET /library", "GET /static/editor.js", "POST /save", "POST /delete", "POST /logout"} {
+	m.HandleFunc("POST /login/start", startLogin)
+	m.HandleFunc("POST /login", a.login)
+	m.HandleFunc("GET /signed-out", func(w http.ResponseWriter, r *http.Request) { a.landing(w) })
+	for _, pattern := range []string{"GET /signin", "GET /{$}", "GET /new", "GET /manage", "GET /library", "GET /static/editor.js", "POST /save", "POST /delete", "POST /logout"} {
 		m.HandleFunc(pattern, a.authorize)
 	}
 	m.HandleFunc("GET /p/{id}", a.read)
@@ -213,7 +214,7 @@ func (a *app) manage(w http.ResponseWriter, r *http.Request, sub, csrf string) {
 	now := time.Now().Unix()
 	if r.Method == "GET" {
 		switch r.URL.Path {
-		case "/signin", "/login":
+		case "/signin":
 			http.Redirect(w, r, "/", 303)
 		case "/", "/new", "/manage":
 			render(w, "editor.html", struct{ CSRF, Public string }{csrf, a.public})

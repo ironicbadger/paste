@@ -16,10 +16,17 @@ const [, , site] = process.argv;
   p.setDefaultTimeout(4500);
   try {
     await p.goto(site + "/manage");
-    await p.click(".signin");
-    assert.equal(await p.locator("textarea").count(), 0);
-    await p.click("text=Eve");
+    await p.route("**/presence", (route) =>
+      route.fulfill({
+        status: 403,
+        headers: { "Access-Control-Allow-Origin": site },
+      }),
+    );
+    await p.reload();
     await p.waitForSelector("text=Access denied");
+    assert.equal(await p.isDisabled(".signin"), true);
+    assert.equal(await p.locator("textarea").count(), 0);
+    await p.unroute("**/presence");
     await p.context().clearCookies();
     await p.goto(site);
     await p.waitForSelector(".signin");
@@ -60,7 +67,7 @@ const [, , site] = process.argv;
     await p.reload();
     await p.waitForSelector("#presence[data-state=unknown]");
     assert.notEqual(await pattern(), second);
-    assert.equal(await p.innerText("#network"), "Sign in");
+    assert.equal(await p.innerText("#network"), "Tailscale unavailable");
     await p.unroute("**/presence");
     await p.click("#check");
     await p.waitForSelector("#presence[data-state=yes]");
@@ -81,7 +88,7 @@ const [, , site] = process.argv;
     assert.equal(chosenPattern, "url(#grove)");
     await p.emulateMedia({ reducedMotion: "no-preference" });
     await p.click(".signin");
-    await p.click("text=Alex");
+
     await p.waitForSelector("#body");
     assert.equal(await p.inputValue("#theme"), "mocha");
     assert.equal(await pattern(), chosenPattern);

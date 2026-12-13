@@ -1,10 +1,9 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
-	"github.com/coreos/go-oidc/v3/oidc"
-	"golang.org/x/oauth2"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"strings"
 	"time"
@@ -42,13 +41,6 @@ func cookie(r *http.Request, k string) string {
 func set(w http.ResponseWriter, k, v string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: "__Host-" + k, Value: v, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: age})
 }
-func (a *app) config(ctx context.Context) (*oidc.Provider, *oauth2.Config, error) {
-	p, e := oidc.NewProvider(ctx, a.issuer)
-	if e != nil {
-		return nil, nil, e
-	}
-	return p, &oauth2.Config{ClientID: a.clientID, ClientSecret: a.secret, RedirectURL: a.public + "/callback", Scopes: []string{"openid"}, Endpoint: p.Endpoint()}, nil
-}
 func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 	var sub, csrf string
 	err := a.db.QueryRow("SELECT sub,csrf FROM session WHERE id=? AND issuer=? AND expires>?", cookie(r, "sid"), a.issuer, time.Now().Unix()).Scan(&sub, &csrf)
@@ -58,65 +50,49 @@ func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Path == "/signin" {
-			a.landing(w, 200, "")
-			return
-		}
-		if r.URL.Path != "/login" {
+			a.landing(w)
+		} else {
 			http.Redirect(w, r, "/signin", 303)
-			return
 		}
-		ctx := oidc.ClientContext(r.Context(), a.client)
-		_, c, e := a.config(ctx)
-		if e != nil {
-			a.landing(w, 503, "")
-			return
-		}
-		id, state, nonce, v := rand.Text(), rand.Text(), rand.Text(), oauth2.GenerateVerifier()
-		if _, e = a.db.Exec("INSERT INTO login VALUES(?,?,?,?,?)", id, state, nonce, v, time.Now().Unix()+300); e != nil {
-			fail(w, 500)
-			return
-		}
-		set(w, "login", id, 300)
-		http.Redirect(w, r, c.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(v)), 302)
 		return
 	}
 	if !a.allowed[sub] {
-		a.landing(w, 403, sub)
+		fail(w, 403)
 		return
 	}
 	a.manage(w, r, sub, csrf)
 }
-func (a *app) callback(w http.ResponseWriter, r *http.Request) {
-	var nonce, v string
-	q := r.URL.Query()
-	err := a.db.QueryRow("DELETE FROM login WHERE id=? AND state=? AND expires>? RETURNING nonce,verifier", cookie(r, "login"), q.Get("state"), time.Now().Unix()).Scan(&nonce, &v)
-	if err != nil || q.Get("code") == "" {
+
+// The public origin keeps the secret in an HttpOnly cookie. Only its digest
+// crosses to the private listener, which binds the ticket to this browser.
+func binding(secret string) string {
+	digest := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(digest[:])
+}
+func startLogin(w http.ResponseWriter, r *http.Request) {
+	secret := rand.Text()
+	set(w, "login", secret, 60)
+	send(w, map[string]string{"binding": binding(secret)})
+}
+func (a *app) login(w http.ResponseWriter, r *http.Request) {
+	secret := cookie(r, "login")
+	if secret == "" {
 		fail(w, 403)
 		return
 	}
-	set(w, "login", "", -1)
-	ctx := oidc.ClientContext(r.Context(), a.client)
-	p, c, e := a.config(ctx)
-	if e != nil {
-		a.landing(w, 503, "")
-		return
-	}
-	token, e := c.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(v))
-	if e != nil {
-		fail(w, 403)
-		return
-	}
-	raw, _ := token.Extra("id_token").(string)
-	t, e := p.VerifierContext(ctx, &oidc.Config{ClientID: a.clientID}).Verify(ctx, raw)
-	if e != nil || t.Nonce != nonce || !validSub(t.Subject) {
+	var login string
+	now := time.Now().Unix()
+	err := a.db.QueryRow("DELETE FROM ticket WHERE id=? AND binding=? AND expires>? RETURNING login", r.PostFormValue("ticket"), binding(secret), now).Scan(&login)
+	if err != nil || !a.allowed[login] {
 		fail(w, 403)
 		return
 	}
 	id := rand.Text()
-	if _, e = a.db.Exec("INSERT INTO session VALUES(?,?,?,?,?)", id, a.issuer, t.Subject, rand.Text(), time.Now().Unix()+28800); e != nil {
+	if _, err = a.db.Exec("INSERT INTO session VALUES(?,?,?,?,?)", id, a.issuer, login, rand.Text(), now+28800); err != nil {
 		fail(w, 500)
 		return
 	}
+	set(w, "login", "", -1)
 	set(w, "sid", id, 28800)
-	http.Redirect(w, r, "/", 303)
+	w.WriteHeader(http.StatusNoContent)
 }

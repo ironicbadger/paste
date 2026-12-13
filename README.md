@@ -13,7 +13,7 @@ A little self-hosted pastebin for sharing code, logs and config files. Sign in w
 
 ## Run it yourself
 
-Paste runs in one Docker container with SQLite and an embedded Tailscale node. You'll need Docker Compose, an HTTPS reverse proxy and [tsidp](https://tailscale.com/docs/features/tsidp).
+Paste runs in one Docker container with SQLite and an embedded Tailscale node. You'll need Docker Compose, an HTTPS reverse proxy and a tailnet with MagicDNS and HTTPS certificates enabled.
 
 Save this as `compose.yaml` and put a copy of [`.env.example`](.env.example) alongside it as `.env`.
 
@@ -37,9 +37,17 @@ volumes:
   paste-data:
 ```
 
-1. Register an OIDC web client with the callback `https://paste.example.com/callback`, substituting your own hostname.
-2. Set `PUBLIC_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in `.env`. Run `docker compose up -d` and enrol the node using the link in `docker compose logs paste`.
-3. Point your HTTPS reverse proxy at `127.0.0.1:8080` and sign in. The first sign-in shows your verified subject ID. Put it in `PASTE_ALLOWED_USERS` and run `docker compose up -d --force-recreate`.
+Set your public URL and the exact Tailscale login names allowed to create pastes in `.env`.
+
+```dotenv
+PUBLIC_URL=https://paste.example.com
+TS_HOSTNAME=paste
+PASTE_ALLOWED_USERS=alice@example.com,bob@example.com
+```
+
+Run `docker compose up -d` and enrol the node using the link in `docker compose logs paste`. Point your HTTPS reverse proxy at `127.0.0.1:8080`. Allow your devices to reach the Paste node on tailnet TCP 443, open your public URL and click the greeting.
+
+Sign-in uses the Tailscale device owner's identity. Anyone using that device can sign in as its owner. An empty allowlist disables sign-in.
 
 Every push to `main` publishes Linux images for amd64 and arm64 to [GHCR](https://github.com/ironicbadger/paste/pkgs/container/paste). Use `latest` for the newest build or pin `sha-<full commit SHA>` for a specific revision. The [Compose file in this repo](compose.yaml) builds from source.
 
