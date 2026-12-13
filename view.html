@@ -1,0 +1,6 @@
+{{template "head"}}{{template "backdrop"}}<header class="appbar"><div class="navrow">{{template "brand"}}{{template "theme"}}</div></header><main><section class="toolbar"><span class="title">{{.Title}}</span>
+<button id="language" data-lang="{{.Lang}}" disabled></button>
+{{if .Burn}}<button id="raw">Raw</button><button id="copy">Copy</button>{{else}}{{template "tools" (printf "/raw/%s" .ID)}}{{end}}</section>
+{{template "code" .Body}}
+<div id="meta" data-expires="{{.Expires}}" data-burn="{{.Burn}}"></div>
+<script src="/static/view.js"></script></main></body></html>

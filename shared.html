@@ -1,0 +1,29 @@
+{{define "head"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><title>Paste</title>
+<link rel="icon" href="/static/bucket.svg?v=8">
+<script src="/static/theme.js?v=12"></script>
+<link rel="stylesheet" href="/static/style.css?v=12">
+<link rel="stylesheet" href="/static/themes.css?v=8"></head><body>
+{{end}}
+{{define "bucket"}}<svg class="mark" aria-hidden="true" viewBox="0 0 64 64" fill="none" stroke-linejoin="round" stroke-linecap="round">
+<path d="M36 24 50 6q3-4 7-1t0 7L43 25" fill="var(--function)"/>
+<path d="M5 20 Q5 17 9 17H55Q59 17 59 20L54 55Q53 60 48 60H16Q11 60 10 55Z" fill="var(--accent)"/>
+<path d="M6 27H14Q18 27 18 33V36Q18 40 21 40T24 36V31Q24 27 28 27H57" stroke="var(--bg)" stroke-width="4"/>
+<path d="M31 38l-5 5 5 5m10-10 5 5-5 5" stroke="var(--bg)" stroke-width="3.5"/>
+</svg>
+{{end}}
+{{define "theme"}}<button type="button" class="theme" popovertarget="appearance" aria-label="Theme and wallpaper" title="Theme and wallpaper"><span aria-hidden="true"></span><span id="theme-name"></span></button>
+<div id="appearance" popover>
+<label>Colour theme<select id="theme"></select></label>
+<div id="paper-label">Wallpaper</div>
+<div id="prints" role="group" aria-labelledby="paper-label">
+<button type="button" data-print="random"><svg aria-hidden="true" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.6"><path d="M9 13h3c6 0 10 14 16 14h4m-4-4 4 4-4 4M9 27h3q3 0 6-5m4-5q3-4 6-4h4m-4-4 4 4-4 4"/></svg>Random</button>
+<button type="button" data-print="ginkgo"><svg aria-hidden="true" viewBox="0 0 160 130" preserveAspectRatio="xMidYMid slice"><rect width="160" height="130" fill="url(#ginkgo)"/></svg>Ginkgo</button>
+<button type="button" data-print="tide"><svg aria-hidden="true" viewBox="0 0 160 130" preserveAspectRatio="xMidYMid slice"><rect width="160" height="130" fill="url(#tide)"/></svg>Tide</button>
+<button type="button" data-print="grove"><svg aria-hidden="true" viewBox="0 0 160 130" preserveAspectRatio="xMidYMid slice"><rect width="160" height="130" fill="url(#grove)"/></svg>Grove</button>
+<button type="button" data-print="blocks"><svg aria-hidden="true" viewBox="0 0 160 130" preserveAspectRatio="xMidYMid slice"><rect width="160" height="130" fill="url(#blocks)"/></svg>Cubes</button>
+</div></div>{{end}}
+{{define "brand"}}<strong>{{template "bucket"}} Paste</strong>{{end}}
+{{define "tools"}}<button id="copy">Copy</button><a id="raw" href="{{.}}">Raw</a>{{end}}
+{{define "code"}}<pre><span id="lines" aria-hidden="true"></span><code id="code">{{.}}</code></pre><footer><span id="info"></span><span id="expiry"></span></footer>{{end}}

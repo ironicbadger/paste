@@ -1,0 +1,38 @@
+{{define "pattern"}}
+<svg class="paper" aria-hidden="true" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<g id="fan">
+<path d="M0 42C-6 23-33 29-44 8Q-32-19-8-17L0-8L8-17Q32-19 44 8C33 29 6 23 0 42" fill="var(--leaf)" stroke="var(--thread)" stroke-width="1"/>
+<path d="M0 42Q-10 17-42 8M0 42Q-7 14-35-3M0 42Q-7 10-23-12M0 42L-10-16M0 42V-8M0 42Q10 17 42 8M0 42Q7 14 35-3M0 42Q7 10 23-12M0 42L10-16" stroke="var(--thread)" fill="none"/>
+<circle cy="45" r="2.5" fill="var(--fleck)"/>
+</g>
+<pattern id="ginkgo" width="108" height="128" patternUnits="userSpaceOnUse"><use href="#fan" x="54" y="18"/><use href="#fan" y="82"/><use href="#fan" x="108" y="82"/></pattern>
+<g id="wave" fill="var(--wall)" stroke="var(--thread)" stroke-width="1.5">
+<circle r="42"/><circle r="35"/><circle r="28"/><circle r="21"/><circle r="14"/><circle r="7" fill="var(--leaf)"/>
+</g>
+<pattern id="tide" width="84" height="42" patternUnits="userSpaceOnUse"><use href="#wave"/><use href="#wave" x="84"/><use href="#wave" x="42" y="21"/><use href="#wave" y="42"/><use href="#wave" x="84" y="42"/><use href="#wave" x="42" y="63"/></pattern>
+<g id="sprig" fill="var(--leaf)" stroke="var(--thread)" stroke-width="1.3"><path d="M0 50V-22M0 6Q-28 1-18-17Q0-12 0 6M0 25Q-29 23-29 3Q-7 4 0 25M0 43Q-26 43-22 27Q-4 27 0 43M0 10Q26 8 19-11Q0-5 0 10M0 30Q28 26 26 9Q5 11 0 30"/><circle cy="-23" r="4" fill="var(--fleck)"/></g>
+<pattern id="grove" width="136" height="166" patternUnits="userSpaceOnUse"><use href="#sprig" x="35" y="31" transform="rotate(14 35 31)"/><use href="#sprig" x="100" y="114" transform="rotate(-14 100 114)"/></pattern>
+<pattern id="blocks" width="86" height="150" patternUnits="userSpaceOnUse">
+<path d="M0 25 43 0 86 25 43 50ZM0 75 43 100 0 125ZM86 75 43 100 86 125Z" fill="var(--leaf)"/>
+<path d="M43 50 86 25V75L43 100ZM0 125 43 100V150H0ZM0 0H43L0 25Z" fill="var(--thread)"/>
+<path d="M0 25 43 50 86 25M43 50V100M0 75 43 100 86 75M0 125 43 100V150M86 125 43 100" fill="none" stroke="var(--wall)" stroke-width="2"/>
+</pattern>
+</defs>
+<rect id="print" width="100%" height="100%" fill="url(#ginkgo)"/>
+</svg>
+{{end}}
+{{define "backdrop"}}<div id="wall" class="quiet" aria-hidden="true">{{template "pattern"}}</div>{{end}}
+{{define "wallpaper"}}
+<div id="wall">
+{{template "pattern"}}
+<div id="drops" aria-hidden="true"></div>
+<button id="peel" type="button" aria-label="Press wallpaper back into place" hidden>
+<span class="under" aria-hidden="true"><b>paste.js</b><br><span>const</span> glue = <i>"code"</i>;<br><span>function</span> paste() {<br>　 <span>return</span> glue;<br>}<br><br><i>// still sticky</i></span>
+<svg aria-hidden="true" viewBox="0 0 220 250" preserveAspectRatio="none">
+<defs><linearGradient id="reverse" x2=".54" y2=".77"><stop stop-color="#414957"/><stop offset=".42" stop-color="#98a1ae"/><stop offset=".85" stop-color="#c8ced6"/><stop offset="1" stop-color="#76818f"/></linearGradient></defs>
+<path id="flap" fill="url(#reverse)"/>
+</svg>
+</button></div>
+<script defer src="/static/paper.js?v=11"></script>
+{{end}}

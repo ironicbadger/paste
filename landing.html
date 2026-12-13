@@ -1,0 +1,19 @@
+{{template "head"}}<main>
+<section class="landing">
+{{template "wallpaper"}}
+<nav><button id="replay" aria-label="Replay wallpaper animation" title="Repaper the wall">↻</button>{{template "theme"}}</nav>
+<div class="label">
+<h1 class="wordmark">{{template "bucket"}}Paste</h1>
+<div class="welcome">
+{{if .Subject}}<h1>Access denied</h1><p>Your account isn’t on the editor allowlist.</p>
+<p>Verified OIDC subject<br><code>{{.Subject}}</code></p>
+{{else}}
+
+{{if eq .Status 503}}<p role="alert">The sign-in service is unavailable. Try again later.</p>{{end}}
+<div id="presence" data-probe="{{.Probe}}" aria-live="polite">
+<a class="signin" href="/login" aria-label="Sign in with Tailscale"><span class="ts"><svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><g opacity=".38"><circle cx="3" cy="3" r="2.4"/><circle cx="10" cy="3" r="2.4"/><circle cx="17" cy="3" r="2.4"/><circle cx="3" cy="17" r="2.4"/><circle cx="17" cy="17" r="2.4"/></g><circle cx="3" cy="10" r="2.4"/><circle cx="10" cy="10" r="2.4"/><circle cx="17" cy="10" r="2.4"/><circle cx="10" cy="17" r="2.4"/></svg></span><span id="network">Sign in</span><span aria-hidden="true">→</span></a>
+<button id="check" hidden title="Retry Tailscale check" aria-label="Retry Tailscale check">↻</button></div>
+<script src="/static/presence.js?v=6"></script>
+{{end}}</div>
+</div>
+</section></main></body></html>
