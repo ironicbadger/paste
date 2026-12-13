@@ -52,10 +52,10 @@ For rollback, disconnect public ingress, stop the container, keep a separate cop
 
 ## Development
 
-Go 1.27.4 or newer. Run `go test ./...` and `go vet ./...`. The optional Chromium test uses loopback TLS servers, temporary SQLite and a local RSA-signed OIDC issuer. It needs no real tailnet. With Node installed, run from this directory.
+Go 1.27.4 or newer. From the repository root, build with `go build -o paste ./src`. Run `go test ./...` and `go vet ./...`. The optional Chromium test uses loopback TLS servers, temporary SQLite and a local RSA-signed OIDC issuer. It needs no real tailnet. With Node installed, run from the repository root.
 
     npm install --no-save --package-lock=false playwright
     npx playwright install chromium
-    BROWSER_TEST=1 go test -count=1 -v .
+    BROWSER_TEST=1 go test -count=1 -v ./src
 
 The Dockerfile builds a static Linux executable with Go's pure-Go SQLite driver. The container runs as 65532:65532. Rebuild regularly for dependency and CA updates. The locally served assets include Highlight.js 11.12.0 bundled from lib/index.js with esbuild --bundle --minify --global-name=hljs, GitHub themes, Inter and IBM Plex Mono. See [licenses](../licenses/).

@@ -2,8 +2,8 @@ FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/paste . && mkdir -p /out/data/tailscale
+COPY src/ ./src/
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/paste ./src && mkdir -p /out/data/tailscale
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/

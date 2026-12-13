@@ -1,10 +1,9 @@
 *
 !go.mod
 !go.sum
-!*.go
-!*html
-!static/
-!static/**
+!src/
+!src/**
+src/*_test.go
+src/browser.cjs
 !licenses/
 !licenses/**
-*_test.go
