@@ -28,8 +28,6 @@ services:
     volumes:
       - paste-data:/data
     read_only: true
-    tmpfs:
-      - /tmp:mode=1777,size=16m
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
