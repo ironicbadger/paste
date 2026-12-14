@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// Only the private listener can extend a session after sign-in.
+const sessionSeconds = 15
+
 func allow(list string) map[string]bool {
 	out := map[string]bool{}
 	for _, s := range strings.Split(list, ",") {
@@ -88,7 +91,7 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := rand.Text()
-	if _, err = a.db.Exec("INSERT INTO session VALUES(?,?,?,?,?)", id, a.issuer, login, rand.Text(), now+28800); err != nil {
+	if _, err = a.db.Exec("INSERT INTO session VALUES(?,?,?,?,?)", id, a.issuer, login, rand.Text(), now+sessionSeconds); err != nil {
 		fail(w, 500)
 		return
 	}

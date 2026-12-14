@@ -81,6 +81,9 @@ func main() {
 	if len(a.allowed) == 0 {
 		log.Print("Editor access denied to all users until PASTE_ALLOWED_USERS is configured")
 	}
+	// Retire sessions created before continuous tailnet verification.
+	_, err = db.Exec("DELETE FROM session WHERE expires>?", time.Now().Unix()+sessionSeconds)
+	must(err)
 	a.clean()
 	go func() {
 		for range time.Tick(time.Minute) {
@@ -217,7 +220,7 @@ func (a *app) manage(w http.ResponseWriter, r *http.Request, sub, csrf string) {
 		case "/signin":
 			http.Redirect(w, r, "/", 303)
 		case "/", "/new", "/manage":
-			render(w, "editor.html", struct{ CSRF, Public string }{csrf, a.public})
+			render(w, "editor.html", struct{ CSRF, Public, Probe string }{csrf, a.public, a.allowProbe(w)})
 		case "/static/editor.js":
 			http.FileServerFS(files).ServeHTTP(w, r)
 		case "/library":

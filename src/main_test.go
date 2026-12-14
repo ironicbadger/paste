@@ -315,7 +315,22 @@ func TestTailnetLogin(t *testing.T) {
 	if sid == "" || a.call("GET", "/library", "", sid).Code != 200 {
 		t.Fatal("missing session")
 	}
+	var token string
+	if err := a.db.QueryRow("SELECT csrf FROM session WHERE id=?", sid).Scan(&token); err != nil {
+		t.Fatal(err)
+	}
+	renew := func(want int) {
+		t.Helper()
+		if got := post(private, "/renew", "token="+token, "", peer).Code; got != want {
+			t.Fatalf("renew: got %d want %d", got, want)
+		}
+	}
+	if post(a.handler(), a.public+"/renew", "token="+token, "", peer).Code != 404 {
+		t.Fatal("public renewal")
+	}
+	renew(204)
 	user.id = 102
+	renew(403)
 	issue(peer, 403)
 	user.id = 101
 	code = issue(peer, 200)
@@ -329,5 +344,13 @@ func TestTailnetLogin(t *testing.T) {
 	issue(peer, 403)
 	if a.call("GET", "/library", "", sid).Code != 403 {
 		t.Fatal("removed user retained access")
+	}
+	a.allowed = allow(user.login)
+	if _, err := a.db.Exec("UPDATE session SET expires=1 WHERE id=?", sid); err != nil {
+		t.Fatal(err)
+	}
+	renew(403)
+	if a.call("GET", "/library", "", sid).Code != 401 || a.call("POST", "/save", "{}", sid).Code != 401 {
+		t.Fatal("expired access")
 	}
 }

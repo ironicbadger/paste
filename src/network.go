@@ -51,7 +51,7 @@ type identity struct {
 
 func (a *app) probeHandler(known func(context.Context, string) (identity, bool)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (r.URL.Path != "/presence" && r.URL.Path != "/ticket") || r.Header.Get("Origin") != a.public {
+		if (r.URL.Path != "/presence" && r.URL.Path != "/ticket" && r.URL.Path != "/renew") || r.Header.Get("Origin") != a.public {
 			fail(w, 404)
 			return
 		}
@@ -76,11 +76,29 @@ func (a *app) probeHandler(known func(context.Context, string) (identity, bool))
 			send(w, map[string]string{"name": user.name})
 			return
 		}
-		if r.Method != "POST" || r.URL.Path != "/ticket" {
+		if r.Method != "POST" || r.URL.Path == "/presence" {
 			fail(w, 405)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 256)
+		if r.URL.Path == "/renew" {
+			// A random session-specific token identifies the session but cannot
+			// read or change pastes without the public origin's HttpOnly cookie.
+			now := time.Now().Unix()
+			result, err := a.db.Exec(`UPDATE session SET expires=? WHERE issuer=? AND sub=? AND csrf=? AND expires>?
+                AND EXISTS(SELECT 1 FROM identity_pin WHERE login=? AND user_id=?)`,
+				now+sessionSeconds, a.issuer, user.login, r.PostFormValue("token"), now, user.login, user.id)
+			if err != nil {
+				fail(w, 500)
+				return
+			}
+			if n, err := result.RowsAffected(); err != nil || n != 1 {
+				fail(w, 403)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		binding := r.PostFormValue("binding")
 		if b, err := hex.DecodeString(binding); err != nil || len(b) != 32 {
 			fail(w, 400)
@@ -104,12 +122,16 @@ func (a *app) probeHandler(known func(context.Context, string) (identity, bool))
 		send(w, map[string]string{"ticket": ticket})
 	})
 }
-func (a *app) landing(w http.ResponseWriter) {
+func (a *app) allowProbe(w http.ResponseWriter) string {
 	probe, _ := a.probe.Load().(string)
 	h := w.Header()
 	if probe != "" {
 		h.Set("Content-Security-Policy", strings.Replace(h.Get("Content-Security-Policy"), "connect-src 'self'", "connect-src 'self' "+probe, 1))
 	}
-	h.Set("Content-Type", "text/html; charset=utf-8")
+	return probe
+}
+func (a *app) landing(w http.ResponseWriter) {
+	probe := a.allowProbe(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	render(w, "landing.html", struct{ Probe string }{probe})
 }

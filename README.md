@@ -9,7 +9,7 @@ A little self-hosted pastebin for sharing code, logs and config files. Sign in w
 - **Private library.** Press **⌘ K** or **Ctrl K** to search your pastes by title or content. Shared links show just the paste.
 - **Plain text or highlighted code.** Pick a language for syntax highlighting or open **Raw** for the literal text.
 - **Your call on expiry.** Pastes last 30 days by default. Choose a different lifetime, keep one indefinitely or let it disappear after the first reveal.
-- **Wallpaper.** Pick a theme and a pattern, or leave it on Random. If the wallpaper starts peeling on the sign-in page, click the loose corner.
+- **Wallpaper.** Open the profile menu to pick a theme and a pattern, or leave it on Random. If the wallpaper starts peeling on the sign-in page, click the loose corner.
 
 ## Run it yourself
 
@@ -47,7 +47,7 @@ PASTE_ALLOWED_USERS=alice@example.com,bob@example.com
 
 Run `docker compose up -d` and enrol the node using the link in `docker compose logs paste`. Point your HTTPS reverse proxy at `127.0.0.1:8080`. Allow your devices to reach the Paste node on tailnet TCP 443, open your public URL and click the greeting.
 
-Sign-in uses the Tailscale device owner's identity. Anyone using that device can sign in as its owner. An empty allowlist disables sign-in.
+Sign-in uses the Tailscale device owner's identity. Anyone using that device can sign in as its owner. An empty allowlist disables sign-in. The editor checks your connection every three seconds. Switching tailnets or losing access signs you out and discards unsaved text.
 
 Every push to `main` publishes Linux images for amd64 and arm64 to [GHCR](https://github.com/ironicbadger/paste/pkgs/container/paste). Use `latest` for the newest build or pin `sha-<full commit SHA>` for a specific revision. The [Compose file in this repo](compose.yaml) builds from source.
 

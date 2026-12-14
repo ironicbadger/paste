@@ -1,7 +1,7 @@
 {{template "head"}}{{template "backdrop"}}
-<div id="config" data-token="{{.CSRF}}" data-public="{{.Public}}"></div>
+<div id="config" data-probe="{{.Probe}}" data-token="{{.CSRF}}" data-public="{{.Public}}"></div>
 <header class="appbar"><div class="navrow">{{template "brand"}}<button id="search" aria-keyshortcuts="Meta+k Control+k"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>Search<span class="long"> pastes and actions</span></span><kbd>⌘ K</kbd></button>
-<button id="new">＋ New paste</button>{{template "theme"}}</div></header><main>
+<button id="new">＋ New paste</button>{{template "theme" "account"}}</div></header><main>
 <section id="result" hidden aria-label="Share paste">
 <div><span id="link-label"></span><a id="paste-url" target="_blank" rel="noopener noreferrer"></a></div>
 <button id="share" class="primary">Copy link</button>
@@ -17,4 +17,4 @@
 <div class="message" role="status"></div>
 <dialog aria-label="Command palette"><div class="query"><input type="search" id="query" autocomplete="off" spellcheck="false" aria-label="Search"><button id="close">Esc</button></div>
 <div id="results"></div><div class="hint">↑ ↓ Navigate　 ↵ Select　 Esc Close</div></dialog>
-<script src="/static/view.js?v=9"></script><script src="/static/editor.js?v=11"></script></main></body></html>
+<script src="/static/view.js?v=9"></script><script src="/static/editor.js?v=12"></script></main></body></html>

@@ -113,7 +113,8 @@ const [, , site] = process.argv;
       );
     }
     await checkStatic(p);
-    await p.click(".theme");
+    await p.getByRole("button", { name: "Account menu" }).click();
+    assert(await p.isVisible("#sign-out"));
     assert.equal(
       await p.getAttribute("[data-print=grove]", "aria-pressed"),
       "true",
@@ -308,6 +309,17 @@ const [, , site] = process.argv;
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    // A lost tailnet must dismiss even a dirty draft without a confirmation.
+    await p.click("#new");
+    await p.fill("#body", "unsaved local draft");
+    await p.route("**/renew", (route) => route.abort());
+    const revoked = p.waitForResponse((r) => r.url() === site + "/logout", {
+      timeout: 9000,
+    });
+    await p.waitForURL("**/signed-out", { timeout: 9000 });
+    assert.equal((await revoked).status(), 204);
+    assert.equal(await p.locator("textarea,#results").count(), 0);
+    assert.equal((await p.request.get(site + "/library")).status(), 401);
     assert.deepEqual(errors, []);
   } catch (e) {
     console.error(

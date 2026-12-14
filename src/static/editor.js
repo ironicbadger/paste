@@ -80,7 +80,58 @@ function load(p) {
   display(!p);
   if (!p) body.focus();
 }
+let locked = false,
+  renewTimer,
+  pending;
+
+async function lockEditor() {
+  if (locked) return;
+  locked = true;
+  clearTimeout(renewTimer);
+  if (dialog.open) closePalette();
+  document.body.replaceChildren();
+  document.body.inert = true;
+  await fetch("/logout", {
+    signal: AbortSignal.timeout(1500),
+    method: "POST",
+    headers: { "X-CSRF-Token": cfg.token },
+    keepalive: true,
+  }).catch(() => {});
+  location.replace("/signed-out");
+}
+
+function verify() {
+  if (locked) return Promise.resolve(false);
+  if (pending) return pending;
+  clearTimeout(renewTimer);
+  pending = (async () => {
+    try {
+      if (!cfg.probe) throw Error();
+      const r = await fetch(cfg.probe + "/renew", {
+        method: "POST",
+        body: new URLSearchParams({ token: cfg.token }),
+        credentials: "omit",
+        redirect: "error",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        signal: AbortSignal.timeout(4000),
+      });
+      if (r.status !== 204) throw Error();
+      if (locked) return false;
+      document.body.hidden = false;
+      renewTimer = setTimeout(verify, 3000);
+      return true;
+    } catch {
+      lockEditor();
+      return false;
+    } finally {
+      pending = null;
+    }
+  })();
+  return pending;
+}
 async function api(path, data) {
+  if (!(await verify())) throw Error("Signed out.");
   const response = await fetch(
     path,
     data
@@ -94,6 +145,10 @@ async function api(path, data) {
         }
       : {},
   );
+  if (response.status === 401 || response.status === 403) {
+    lockEditor();
+    throw Error("Signed out.");
+  }
   if (response.status === 400) {
     const reason = (await response.text()).trim();
     throw Error(reason || "Invalid request. Your draft is still here.");
@@ -101,14 +156,16 @@ async function api(path, data) {
   if (!response.ok)
     throw Error(
       {
-        401: "Session expired. Copy your draft before reloading.",
-        403: "Access denied. Check your sign-in.",
         404: "Paste expired or deleted.",
         413: "Maximum paste size is 256 KiB.",
       }[response.status] || "Request failed. Try again.",
     );
   if (response.status !== 204) return response.json();
 }
+function signOut() {
+  if (leave()) lockEditor();
+}
+$("#sign-out").onclick = signOut;
 async function write(path, data) {
   if (busy) return;
   busy = true;
@@ -120,10 +177,6 @@ async function write(path, data) {
   controls.forEach((el) => (el.disabled = true));
   try {
     const p = await api(path, data);
-    if (path === "/logout") {
-      location.replace("/signed-out");
-      return;
-    }
     load(p);
     if (p) {
       window.scrollTo(0, 0);
@@ -314,9 +367,7 @@ async function openPalette(kind) {
           write("/delete", { ID: current.ID });
       });
     }
-    action(6, "Sign out", () => {
-      if (leave()) write("/logout", {});
-    });
+    action(6, "Sign out", signOut);
     draw();
     const actions = list;
 
@@ -423,15 +474,24 @@ document.addEventListener("keydown", (e) => {
   }
 });
 window.addEventListener("beforeunload", (e) => {
-  if (dirty()) {
+  if (!locked && dirty()) {
     e.preventDefault();
     e.returnValue = true;
   }
 });
 window.addEventListener("pagehide", () => {
   if (dialog.open) closePalette();
+  document.body.hidden = true;
 });
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) verify();
+});
+window.addEventListener("focus", verify);
+window.addEventListener("online", verify);
+window.addEventListener("offline", lockEditor);
 load(null);
+verify();
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && dialog.open) closePalette();
+  if (!document.hidden) verify();
 });
