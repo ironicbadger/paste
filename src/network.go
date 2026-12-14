@@ -64,7 +64,11 @@ func (a *app) probeHandler(known func(context.Context, string) (identity, bool))
 			return
 		}
 		user, ok := known(r.Context(), r.RemoteAddr)
-		if !ok || user.id == 0 || !a.allowed[user.login] {
+		if !ok || user.id == 0 {
+			fail(w, http.StatusUnauthorized)
+			return
+		}
+		if !a.allowed[user.login] {
 			fail(w, 403)
 			return
 		}

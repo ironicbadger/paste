@@ -700,6 +700,22 @@ main:has(.landing) {
 [data-state="checking"] .ts:after {
   background: var(--dim);
 }
+#presence[data-state="unknown"] .signin {
+  opacity: 1;
+  justify-content: center;
+  gap: 10px;
+  font-size: 14px;
+  padding-inline: 8px;
+}
+#presence[data-state="unknown"] .signin > span:last-child {
+  display: none;
+}
+#signin-hint {
+  margin: 9px auto 0;
+  color: var(--ink);
+  line-height: 1.45;
+  text-wrap: balance;
+}
 #check {
   font-size: 19px;
 }

@@ -3,7 +3,10 @@
     check = document.querySelector("#check"),
     link = badge.querySelector(".signin"),
     url = badge.dataset.probe;
+  const hint = document.querySelector("#signin-hint");
   function show(state, text, reason) {
+    hint.hidden = state !== "unknown";
+    hint.textContent = hint.hidden ? "" : reason;
     badge.dataset.state = state;
     document.querySelector("#network").textContent = text;
     link.title = reason;
@@ -21,27 +24,45 @@
       redirect: "error",
       referrerPolicy: "no-referrer",
     });
-    if (!response.ok) throw new Error(response.status);
+    if (!response.ok) {
+      const error = new Error("Sign-in request failed");
+      error.status = response.status;
+      error.privateCheck = path.startsWith("https://");
+      throw error;
+    }
     if (response.status !== 204) return response.json();
   }
   function failed(error) {
-    if (error.message === "403")
+    if (error.status === 403 && error.privateCheck) {
       show(
         "unknown",
-        "Access denied",
-        "Use a device owned by an allowed Tailscale user.",
+        "Account not allowed",
+        "Switch to an allowed Tailscale account and retry.",
       );
-    else
+    } else if (error.status === 401 && error.privateCheck) {
       show(
         "unknown",
-        "Tailscale unavailable",
-        "Check your tailnet connection and browser permissions, then retry.",
+        "Can’t verify device",
+        "Use a personal Tailscale device and retry.",
       );
+    } else if (error.status) {
+      show("unknown", "Sign-in failed", "Retry to start a new sign-in.");
+    } else {
+      show(
+        "unknown",
+        "Can’t verify Tailscale",
+        "Check you’re on the right tailnet and retry.",
+      );
+    }
   }
   async function test() {
     if (check.disabled) return;
     if (!url) {
-      failed(new Error());
+      show(
+        "unknown",
+        "Not ready yet",
+        "Paste is connecting to Tailscale. Retry in a moment.",
+      );
       check.onclick = () => location.reload();
       return;
     }

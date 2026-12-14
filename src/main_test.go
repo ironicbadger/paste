@@ -239,7 +239,7 @@ func TestPresence(t *testing.T) {
 		want               int
 	}{
 		{a.public, "/presence", "100.64.0.10:9000", 200},
-		{a.public, "/presence", "100.64.0.11:9000", 403},
+		{a.public, "/presence", "100.64.0.11:9000", 401},
 		{"https://other.test", "/presence", "100.64.0.10:9000", 404},
 		{a.public, "/library", "100.64.0.10:9000", 404},
 	} {
@@ -298,7 +298,7 @@ func TestTailnetLogin(t *testing.T) {
 	if post(a.handler(), a.public+"/ticket", "binding="+binding("secret"), "", peer).Code != 404 {
 		t.Fatal("public ticket issuer")
 	}
-	issue("192.0.2.1:1234", 403)
+	issue("192.0.2.1:1234", 401)
 	user.login = "eve@example.com"
 	issue(peer, 403)
 	user.login = "alex@example.com"

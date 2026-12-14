@@ -23,7 +23,7 @@ const [, , site] = process.argv;
       }),
     );
     await p.reload();
-    await p.waitForSelector("text=Access denied");
+    await p.waitForSelector("text=Account not allowed");
     assert.equal(await p.isDisabled(".signin"), true);
     assert.equal(await p.locator("textarea").count(), 0);
     await p.unroute("**/presence");
@@ -67,10 +67,16 @@ const [, , site] = process.argv;
     await p.reload();
     await p.waitForSelector("#presence[data-state=unknown]");
     assert.notEqual(await pattern(), second);
-    assert.equal(await p.innerText("#network"), "Tailscale unavailable");
+    assert.equal(await p.innerText("#network"), "Can’t verify Tailscale");
+    assert.equal(
+      await p.innerText("#signin-hint"),
+      "Check you’re on the right tailnet and retry.",
+    );
+    assert.equal(await p.isDisabled(".signin"), true);
     await p.unroute("**/presence");
     await p.click("#check");
     await p.waitForSelector("#presence[data-state=yes]");
+    assert.equal(await p.isVisible("#signin-hint"), false);
     await p.setViewportSize({ width: 320, height: 700 });
     assert(
       await p.evaluate(
