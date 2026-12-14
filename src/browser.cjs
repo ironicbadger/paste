@@ -116,8 +116,8 @@ const [, , site] = process.argv;
     await p.getByRole("button", { name: "Account menu" }).click();
     assert(await p.isVisible("#sign-out"));
     await p.waitForSelector('#profile-name:text("Alex")');
-    assert.equal(await p.innerText("#profile .avatar"),"A");
-    assert.equal(await p.innerText(".account"),"A");
+    assert.equal(await p.innerText("#profile .avatar"), "A");
+    assert.equal(await p.innerText(".account"), "A");
     assert.equal(
       await p.getAttribute("[data-print=grove]", "aria-pressed"),
       "true",
@@ -306,12 +306,18 @@ const [, , site] = process.argv;
     await raw.waitForLoadState();
     assert.equal(await raw.evaluate(() => document.contentType), "text/plain");
     assert.equal((await guest.goto(burn)).status(), 404);
+    assert.equal(await guest.innerText("h1"), "Paste unavailable");
+    assert.equal(
+      await guest.locator("#config, #search, #code, textarea").count(),
+      0,
+    );
     await p.setViewportSize({ width: 360, height: 800 });
     assert(
       await p.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    await require("./workflows.cjs")(p, guest, site);
     // A lost tailnet must dismiss even a dirty draft without a confirmation.
     await p.click("#new");
     await p.fill("#body", "unsaved local draft");

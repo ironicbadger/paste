@@ -5,53 +5,72 @@ const code = $("#code"),
   meta = $("#meta");
 let languages = [],
   worker,
+  ready,
   seq = 0,
-  timer,
-  source = code.textContent;
+  timer;
 let lang = language.dataset.lang || "plaintext";
 function label() {
   language.textContent =
     languages.find((l) => l.id === lang)?.name ||
     (lang === "plaintext" ? "Plain Text" : lang);
+  if (!meta)
+    language.setAttribute(
+      "aria-label",
+      language.textContent + ", select language mode",
+    );
 }
+function stopHighlighting() {
+  worker?.terminate();
+  worker = ready = null;
+}
+// Plain text needs neither a worker nor the language bundle.
 function start() {
-  worker = new Worker("/static/worker.js");
-  worker.onmessage = ({ data }) => {
-    if (data.languages) {
-      languages = data.languages;
-      label();
-      if (!meta) {
-        language.disabled = false;
-        language.dispatchEvent(new Event("ready"));
+  if (ready) return ready;
+  worker = new Worker("/static/worker.js?v=2");
+  ready = new Promise((resolve, reject) => {
+    const fail = () => {
+      clearTimeout(timeout);
+      stopHighlighting();
+      reject(new Error("Languages unavailable. Close and try again."));
+    };
+    const timeout = setTimeout(fail, 10000);
+    worker.onerror = fail;
+    worker.onmessage = ({ data }) => {
+      if (data.languages) {
+        clearTimeout(timeout);
+        languages = data.languages;
+        label();
+        resolve(languages);
+        return;
       }
-      return;
-    }
-    if (data.seq !== seq) return;
-    clearTimeout(timer);
-    if (data.html !== undefined) {
-      // Only use Highlight.js escaped output. User strings otherwise go through textContent.
-      code.innerHTML = data.html;
-    }
-  };
+      if (data.seq !== seq) return;
+      clearTimeout(timer);
+      if (data.html !== undefined) {
+        // Only use Highlight.js escaped output. User strings otherwise go through textContent.
+        code.innerHTML = data.html;
+      }
+    };
+  });
+  return ready;
 }
-function show(text, expires, burn) {
-  source = text;
-  const count = text.split(String.fromCharCode(10)).length;
+const encoder = new TextEncoder();
+function formatBytes(n) {
+  return n < 1024 ? n + " B" : (n / 1024).toFixed(1) + " KiB";
+}
+async function show(text, expires, burn) {
+  const request = ++seq;
+  clearTimeout(timer);
+  const count = text ? text.split("\n").length : 0;
   $("#lines").textContent =
     count > 5000
       ? ""
-      : Array.from({ length: count }, (_, i) => i + 1).join(
-          String.fromCharCode(10),
-        );
+      : Array.from({ length: count }, (_, i) => i + 1).join("\n");
   code.textContent = text;
-  seq++;
-  clearTimeout(timer);
   label();
   $("#info").textContent =
-    (text ? text.split(String.fromCharCode(10)).length : 0) +
-    " lines · " +
-    new TextEncoder().encode(text).length +
-    " B";
+    count +
+    (count === 1 ? " line · " : " lines · ") +
+    formatBytes(encoder.encode(text).length);
   $("#expiry").textContent =
     burn && meta
       ? "Link used · Copy before leaving"
@@ -59,13 +78,23 @@ function show(text, expires, burn) {
         (expires
           ? "Expires " + new Date(expires * 1000).toLocaleString()
           : "Never expires");
-  if (lang !== "plaintext" && text) {
+  if (lang === "plaintext" || !text) return;
+  try {
+    await start();
+    if (request !== seq) return;
     worker.postMessage({ text, lang, seq });
-    timer = setTimeout(() => {
-      worker.terminate();
-      start();
-    }, 2500);
+    timer = setTimeout(stopHighlighting, 2500);
+  } catch {
+    // The unformatted source remains readable and copyable.
   }
+}
+const feedback = new WeakMap();
+function resetFeedback(button) {
+  const old = feedback.get(button);
+  if (!old) return;
+  clearTimeout(old.timer);
+  button.textContent = old.label;
+  feedback.delete(button);
 }
 async function copy(button, text) {
   try {
@@ -74,13 +103,12 @@ async function copy(button, text) {
     window.prompt("Copy manually", text);
     return;
   }
-  const old = button.textContent;
-  button.disabled = true;
+  resetFeedback(button);
+  feedback.set(button, {
+    label: button.textContent,
+    timer: setTimeout(() => resetFeedback(button), 1200),
+  });
   button.textContent = "Copied";
-  setTimeout(() => {
-    button.textContent = old;
-    button.disabled = false;
-  }, 1200);
 }
 function localRaw(text) {
   const url = URL.createObjectURL(
@@ -89,8 +117,8 @@ function localRaw(text) {
   window.open(url, "_blank", "noopener");
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-start();
 if (meta) {
+  const source = code.textContent;
   show(source, Number(meta.dataset.expires), meta.dataset.burn === "true");
   $("#copy").onclick = () => copy($("#copy"), source);
   if (meta.dataset.burn === "true") $("#raw").onclick = () => localRaw(source);

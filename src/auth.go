@@ -44,11 +44,15 @@ func cookie(r *http.Request, k string) string {
 func set(w http.ResponseWriter, k, v string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: "__Host-" + k, Value: v, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode, MaxAge: age})
 }
+func (a *app) session(r *http.Request) (sub, csrf string, err error) {
+	err = a.db.QueryRowContext(r.Context(), "SELECT sub,csrf FROM session WHERE id=? AND issuer=? AND expires>unixepoch()", cookie(r, "sid"), a.issuer).Scan(&sub, &csrf)
+	return
+}
+
 func (a *app) authorize(w http.ResponseWriter, r *http.Request) {
-	var sub, csrf string
-	err := a.db.QueryRow("SELECT sub,csrf FROM session WHERE id=? AND issuer=? AND expires>?", cookie(r, "sid"), a.issuer, time.Now().Unix()).Scan(&sub, &csrf)
+	sub, csrf, err := a.session(r)
 	if err != nil {
-		if r.Method != "GET" || r.URL.Path == "/library" || strings.HasPrefix(r.URL.Path, "/static/") {
+		if r.Method != "GET" || r.URL.Path == "/library" || strings.HasPrefix(r.URL.Path, "/library/") || strings.HasPrefix(r.URL.Path, "/static/") {
 			fail(w, 401)
 			return
 		}
@@ -79,13 +83,13 @@ func startLogin(w http.ResponseWriter, r *http.Request) {
 }
 func (a *app) login(w http.ResponseWriter, r *http.Request) {
 	secret := cookie(r, "login")
-	if secret == "" {
+	if secret == "" || r.ParseForm() != nil || len(r.PostForm["ticket"]) != 1 {
 		fail(w, 403)
 		return
 	}
 	var login string
 	now := time.Now().Unix()
-	err := a.db.QueryRow("DELETE FROM ticket WHERE id=? AND binding=? AND expires>? RETURNING login", r.PostFormValue("ticket"), binding(secret), now).Scan(&login)
+	err := a.db.QueryRow("DELETE FROM ticket WHERE id=? AND binding=? AND expires>? RETURNING login", r.PostForm.Get("ticket"), binding(secret), now).Scan(&login)
 	if err != nil || !a.allowed[login] {
 		fail(w, 403)
 		return

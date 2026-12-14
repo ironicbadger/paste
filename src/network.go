@@ -90,6 +90,12 @@ func (a *app) probeHandler(known func(context.Context, string) (identity, bool))
 			return
 		}
 		if r.Method == "GET" && r.URL.Path == "/presence" {
+			var mismatch bool
+			err := a.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM identity_pin WHERE login=? AND user_id<>?)", user.login, user.id).Scan(&mismatch)
+			if err != nil || mismatch {
+				fail(w, 403)
+				return
+			}
 			send(w, map[string]string{"name": user.name})
 			return
 		}
@@ -98,13 +104,17 @@ func (a *app) probeHandler(known func(context.Context, string) (identity, bool))
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 256)
+		if r.ParseForm() != nil {
+			fail(w, 400)
+			return
+		}
 		if r.URL.Path == "/renew" {
 			// A random session-specific token identifies the session but cannot
 			// read or change pastes without the public origin's HttpOnly cookie.
 			now := time.Now().Unix()
 			result, err := a.db.Exec(`UPDATE session SET expires=? WHERE issuer=? AND sub=? AND csrf=? AND expires>?
                 AND EXISTS(SELECT 1 FROM identity_pin WHERE login=? AND user_id=?)`,
-				now+sessionSeconds, a.issuer, user.login, r.PostFormValue("token"), now, user.login, user.id)
+				now+sessionSeconds, a.issuer, user.login, r.PostForm.Get("token"), now, user.login, user.id)
 			if err != nil {
 				fail(w, 500)
 				return
@@ -113,14 +123,14 @@ func (a *app) probeHandler(known func(context.Context, string) (identity, bool))
 				fail(w, 403)
 				return
 			}
-			if r.PostFormValue("profile") == "1" {
+			if r.PostForm.Get("profile") == "1" {
 				send(w, map[string]string{"name": user.name, "photo": profilePhoto(user.photo)})
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		binding := r.PostFormValue("binding")
+		binding := r.PostForm.Get("binding")
 		if b, err := hex.DecodeString(binding); err != nil || len(b) != 32 {
 			fail(w, 400)
 			return

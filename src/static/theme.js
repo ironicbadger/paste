@@ -16,7 +16,13 @@
   function apply(value) {
     root.dataset.theme = Object.hasOwn(names, value) ? value : "paste";
     const label = document.querySelector("#theme-name");
-    if (label) label.textContent = names[root.dataset.theme];
+    if (label) {
+      label.textContent = names[root.dataset.theme];
+      label.parentElement.setAttribute(
+        "aria-label",
+        label.textContent + ", theme and wallpaper",
+      );
+    }
     document
       .querySelectorAll("#theme")
       .forEach((s) => (s.value = root.dataset.theme));
@@ -74,7 +80,9 @@
     function position() {
       const rect = trigger.getBoundingClientRect();
       picker.style.right = Math.max(12, innerWidth - rect.right) + "px";
-      picker.style.top = Math.max(12, rect.bottom + 8) + "px";
+      const top = Math.max(12, rect.bottom + 8);
+      picker.style.top = top + "px";
+      picker.style.maxHeight = Math.max(0, innerHeight - top - 12) + "px";
     }
     picker.addEventListener("beforetoggle", position);
     addEventListener("resize", position);

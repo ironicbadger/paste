@@ -100,7 +100,7 @@ func TestAccess(t *testing.T) {
 }
 func TestBurn(t *testing.T) {
 	a := fixture(t)
-	_, err := a.db.Exec("INSERT INTO paste VALUES('id','private title','private body','go',0,0,1,'issuer','owner')")
+	_, err := a.db.Exec("INSERT INTO paste(id,title,body,lang,created,expires,burn,issuer,owner) VALUES('id','private title','private body','go',0,0,1,'issuer','owner')")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestRestart(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = db.Exec("INSERT INTO paste VALUES('id','t','restored','go',0,0,0,'issuer','owner')")
+	_, e = db.Exec("INSERT INTO paste(id,title,body,lang,created,expires,burn,issuer,owner) VALUES('id','t','restored','go',0,0,0,'issuer','owner')")
 	if e != nil {
 		t.Fatal(e)
 	}

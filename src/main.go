@@ -1,12 +1,12 @@
 package main
 
 import (
-	"crypto/rand"
 	"database/sql"
 	"embed"
 	"encoding/json"
 	"errors"
 	"html/template"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -29,45 +29,55 @@ type app struct {
 	probe          atomic.Value
 	db             *sql.DB
 	public, issuer string
-
-	allowed map[string]bool
-}
-type Paste struct {
-	ID, Title, Body, Lang string
-	Created, Expires      int64
-	Burn                  bool
+	allowed        map[string]bool
 }
 
-const fields = "id,title,body,lang,created,expires,burn"
-
-func scan(row interface{ Scan(...any) error }) (p Paste, err error) {
-	err = row.Scan(&p.ID, &p.Title, &p.Body, &p.Lang, &p.Created, &p.Expires, &p.Burn)
-	return
-}
 func openDB(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path)
+	// These pragmas are per connection. The pool may replace the connection
+	// after a cancelled query, even with a one-connection limit.
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=secure_delete(ON)")
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;
- CREATE TABLE IF NOT EXISTS paste(id TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL,lang TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,burn INTEGER NOT NULL,issuer TEXT NOT NULL,owner TEXT NOT NULL);
+	_, err = db.Exec(`
+ CREATE TABLE IF NOT EXISTS paste(
+   id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, lang TEXT NOT NULL,
+   created INTEGER NOT NULL, expires INTEGER NOT NULL, burn INTEGER NOT NULL,
+   issuer TEXT NOT NULL, owner TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
+ );
+ CREATE TABLE IF NOT EXISTS submission(
+   issuer TEXT NOT NULL, owner TEXT NOT NULL, request_id TEXT NOT NULL,
+   paste_id TEXT NOT NULL, revision INTEGER NOT NULL, ttl INTEGER NOT NULL,
+   expires INTEGER NOT NULL, PRIMARY KEY(issuer,owner,request_id)
+ );
+ CREATE INDEX IF NOT EXISTS paste_owner_created ON paste(issuer,owner,created);
  CREATE TABLE IF NOT EXISTS session(id TEXT PRIMARY KEY,issuer TEXT,sub TEXT,csrf TEXT,expires INTEGER);
  CREATE TABLE IF NOT EXISTS identity_pin(login TEXT PRIMARY KEY,user_id INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS ticket(id TEXT PRIMARY KEY,binding TEXT NOT NULL,login TEXT NOT NULL,expires INTEGER NOT NULL);`)
+	// Older databases predate optimistic editing. Keep existing rows at revision 1.
+	if err == nil {
+		var hasRevision bool
+		err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('paste') WHERE name='revision')").Scan(&hasRevision)
+		if err == nil && !hasRevision {
+			_, err = db.Exec("ALTER TABLE paste ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+		}
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
 	return db, nil
 }
+
 func (a *app) clean() {
-	for _, t := range []string{"session", "ticket", "paste"} {
+	for _, t := range []string{"session", "ticket", "submission", "paste"} {
 		if _, err := a.db.Exec("DELETE FROM "+t+" WHERE expires>0 AND expires<=?", time.Now().Unix()); err != nil {
 			log.Print("expiry cleanup failed")
 		}
 	}
 }
+
 func main() {
 	dir := os.Getenv("DATA_DIR")
 	if dir == "" {
@@ -97,9 +107,11 @@ func main() {
 	go a.serveProbe(ts)
 	must(server(a.handler()).ListenAndServe())
 }
+
 func server(h http.Handler) *http.Server {
 	return &http.Server{Addr: ":8080", Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second}
 }
+
 func required(k string) string {
 	v := os.Getenv(k)
 	if v == "" {
@@ -107,6 +119,7 @@ func required(k string) string {
 	}
 	return v
 }
+
 func origin(k string) string {
 	s := strings.TrimSuffix(required(k), "/")
 	u, err := url.Parse(s)
@@ -115,22 +128,27 @@ func origin(k string) string {
 	}
 	return s
 }
+
 func must(e error) {
 	if e != nil {
 		log.Fatal(e)
 	}
 }
+
 func fail(w http.ResponseWriter, n int) { http.Error(w, http.StatusText(n), n) }
+
 func send(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
 }
+
 func render(w http.ResponseWriter, name string, v any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if pages.ExecuteTemplate(w, name, v) != nil {
 		log.Print("render failed")
 	}
 }
+
 func (a *app) handler() http.Handler {
 	m := http.NewServeMux()
 	expected := a.public
@@ -138,13 +156,17 @@ func (a *app) handler() http.Handler {
 	m.HandleFunc("POST /login/start", startLogin)
 	m.HandleFunc("POST /login", a.login)
 	m.HandleFunc("GET /signed-out", func(w http.ResponseWriter, r *http.Request) { a.landing(w) })
-	for _, pattern := range []string{"GET /signin", "GET /{$}", "GET /new", "GET /manage", "GET /library", "GET /static/editor.js", "POST /save", "POST /delete", "POST /logout"} {
+	for _, pattern := range []string{
+		"GET /signin", "GET /{$}", "GET /new", "GET /manage",
+		"GET /library", "GET /library/{id}", "POST /library",
+		"GET /static/editor.js", "GET /static/palette.js",
+		"POST /save", "POST /delete", "POST /logout",
+	} {
 		m.HandleFunc(pattern, a.authorize)
 	}
 	m.HandleFunc("GET /p/{id}", a.read)
 	m.HandleFunc("GET /raw/{id}", a.read)
 	m.HandleFunc("POST /p/{id}", a.read)
-	assets := http.FileServerFS(files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Cache-Control", "private, no-store")
@@ -156,13 +178,9 @@ func (a *app) handler() http.Handler {
 			fail(w, 421)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/static/") && r.Method == "GET" {
-			switch r.URL.Path {
-			case "/static/paper.js", "/static/theme.js", "/static/themes.css", "/static/presence.js", "/static/bucket.svg", "/static/style.css", "/static/view.js", "/static/worker.js", "/static/highlight.js", "/static/github.min.css", "/static/github-dark.min.css", "/static/inter.woff2", "/static/mono.woff2":
-				h.Set("Cache-Control", "public, max-age=3600")
-				assets.ServeHTTP(w, r)
-				return
-			}
+		if compressed, ok := publicAssets[r.URL.Path]; ok && r.Method == "GET" {
+			serveAsset(w, r, compressed)
+			return
 		}
 		if r.Method == "POST" && r.Header.Get("Origin") != expected {
 			fail(w, 403)
@@ -172,18 +190,26 @@ func (a *app) handler() http.Handler {
 		m.ServeHTTP(w, r)
 	})
 }
+
 func (a *app) read(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	raw := strings.HasPrefix(r.URL.Path, "/raw/")
 	query := "SELECT " + fields + " FROM paste WHERE id=? AND (expires=0 OR expires>?)"
 	if r.Method == "POST" {
-		if r.PostFormValue("reveal") != "yes" {
+		if r.ParseForm() != nil || len(r.PostForm["reveal"]) != 1 || r.PostForm.Get("reveal") != "yes" {
 			fail(w, 403)
 			return
 		}
 		query = "DELETE FROM paste WHERE id=? AND burn=1 AND (expires=0 OR expires>?) RETURNING " + fields
 	}
 	p, err := scan(a.db.QueryRow(query, id, time.Now().Unix()))
+	if !raw && errors.Is(err, sql.ErrNoRows) && strings.Contains(r.Header.Get("Accept"), "text/html") {
+		// Do not distinguish expired, consumed or unknown bearer links.
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		render(w, "unavailable.html", nil)
+		return
+	}
 	if err != nil {
 		dbError(w, err)
 		return
@@ -203,6 +229,7 @@ func (a *app) read(w http.ResponseWriter, r *http.Request) {
 	}
 	render(w, "view.html", p)
 }
+
 func dbError(w http.ResponseWriter, err error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404)
@@ -211,11 +238,12 @@ func dbError(w http.ResponseWriter, err error) {
 	}
 }
 
-const owned = " issuer=? AND owner=? AND (expires=0 OR expires>?)"
-
 func (a *app) manage(w http.ResponseWriter, r *http.Request, sub, csrf string) {
-	now := time.Now().Unix()
 	if r.Method == "GET" {
+		if id := r.PathValue("id"); id != "" {
+			a.libraryItem(w, r, sub, id)
+			return
+		}
 		switch r.URL.Path {
 		case "/signin":
 			http.Redirect(w, r, "/", 303)
@@ -223,29 +251,10 @@ func (a *app) manage(w http.ResponseWriter, r *http.Request, sub, csrf string) {
 			h := w.Header()
 			h.Set("Content-Security-Policy", strings.Replace(h.Get("Content-Security-Policy"), "img-src 'self'", "img-src 'self' "+avatarSources, 1))
 			render(w, "editor.html", struct{ CSRF, Public, Probe string }{csrf, a.public, a.allowProbe(w)})
-		case "/static/editor.js":
+		case "/static/editor.js", "/static/palette.js":
 			http.FileServerFS(files).ServeHTTP(w, r)
 		case "/library":
-			rows, e := a.db.QueryContext(r.Context(), "SELECT "+fields+" FROM paste WHERE "+owned+" ORDER BY created DESC,rowid DESC", a.issuer, sub, now)
-			if e != nil {
-				fail(w, 500)
-				return
-			}
-			defer rows.Close()
-			list := []Paste{}
-			for rows.Next() {
-				p, e := scan(rows)
-				if e != nil {
-					fail(w, 500)
-					return
-				}
-				list = append(list, p)
-			}
-			if rows.Err() != nil {
-				fail(w, 500)
-				return
-			}
-			send(w, list)
+			a.library(w, r, sub, r.URL.Query().Get("summary") == "1", "", false)
 		default:
 			fail(w, 404)
 		}
@@ -265,78 +274,30 @@ func (a *app) manage(w http.ResponseWriter, r *http.Request, sub, csrf string) {
 		w.WriteHeader(204)
 		return
 	}
-	if r.URL.Path != "/save" && r.URL.Path != "/delete" {
-		fail(w, 404)
-		return
-	}
-	var in struct {
-		ID, Title, Body, Lang string
-		TTL                   int64
-		Burn                  bool
-	}
-	if json.NewDecoder(r.Body).Decode(&in) != nil {
-		http.Error(w, "Could not read the request. Your draft is still here.", 400)
-		return
-	}
-	if r.URL.Path == "/delete" {
-		res, err := a.db.Exec("DELETE FROM paste WHERE id=? AND "+owned, in.ID, a.issuer, sub, now)
-		if err != nil {
-			fail(w, 500)
-			return
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			fail(w, 404)
-			return
-		}
-		w.WriteHeader(204)
-		return
-	}
-	if len(in.Body) > 256*1024 {
+	var in pasteRequest
+	data, err := io.ReadAll(r.Body)
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
 		fail(w, 413)
 		return
 	}
-	switch {
-	case in.Body == "":
-		http.Error(w, "Enter some text first.", 400)
-		return
-	case strings.ContainsRune(in.Body, 0):
-		http.Error(w, "Remove null characters from the paste before saving.", 400)
-		return
-	case utf8.RuneCountInString(in.Title) > 100:
-		http.Error(w, "Shorten the title to 100 characters or fewer.", 400)
-		return
-	case len(in.Lang) > 64:
-		http.Error(w, "Choose a language from the language picker.", 400)
+	if err != nil || !utf8.Valid(data) || json.Unmarshal(data, &in) != nil {
+		http.Error(w, "Could not read the request.", 400)
 		return
 	}
-	in.Title = strings.TrimSpace(in.Title)
-	if in.Title == "" {
-		in.Title = "Untitled"
+	// A slow upload can outlive the short tailnet session or race a logout.
+	if owner, token, err := a.session(r); err != nil || owner != sub || token != csrf {
+		fail(w, 401)
+		return
 	}
-	var expires int64
-	switch in.TTL {
-	case 0:
-	case 3600, 86400, 604800, 2592000:
-		expires = now + in.TTL
-	case -1:
-		if in.ID == "" {
-			http.Error(w, "Choose an expiry for the new paste. Only saved pastes can keep an existing expiry.", 400)
-			return
-		}
+	switch r.URL.Path {
+	case "/library":
+		a.library(w, r, sub, true, in.Query, in.IncludeSingle)
+	case "/save":
+		a.save(w, r, sub, in)
+	case "/delete":
+		a.deletePaste(w, r, sub, in)
 	default:
-		http.Error(w, "Choose a listed expiry period or Never.", 400)
-		return
+		fail(w, 404)
 	}
-	var row *sql.Row
-	if in.ID == "" {
-		row = a.db.QueryRow("INSERT INTO paste ("+fields+",issuer,owner) VALUES(?,?,?,?,?,?,?,?,?) RETURNING "+fields, rand.Text(), in.Title, in.Body, in.Lang, now, expires, in.Burn, a.issuer, sub)
-	} else {
-		row = a.db.QueryRow("UPDATE paste SET title=?,body=?,lang=?,expires=CASE WHEN ?=-1 THEN expires ELSE ? END,burn=? WHERE id=? AND "+owned+" RETURNING "+fields, in.Title, in.Body, in.Lang, in.TTL, expires, in.Burn, in.ID, a.issuer, sub, now)
-	}
-	p, err := scan(row)
-	if err != nil {
-		dbError(w, err)
-		return
-	}
-	send(w, p)
 }

@@ -40,10 +40,16 @@ Set your public URL and the exact Tailscale login names allowed to create pastes
 ```dotenv
 PUBLIC_URL=https://paste.example.com
 TS_HOSTNAME=paste
+TS_AUTHKEY=
 PASTE_ALLOWED_USERS=alice@example.com,bob@example.com
 ```
 
-Run `docker compose up -d` and enrol the node using the link in `docker compose logs paste`. Point your HTTPS reverse proxy at `127.0.0.1:8080`. Allow your devices to reach the Paste node on tailnet TCP 443, open your public URL and click the greeting.
+Choose how to enrol Paste on your tailnet on first run.
+
+- **Auth key.** Create a [Tailscale auth key](https://console.tailscale.com/admin/settings/keys) with **Reusable** and **Ephemeral** off. Set `TS_AUTHKEY` in `.env` and run `docker compose up -d`. Once Paste joins, clear the key from `.env` and run `docker compose up -d --force-recreate`. The `paste-data` volume keeps the node identity.
+- **Login link.** Leave `TS_AUTHKEY` blank, run `docker compose up -d` and open the enrolment link from `docker compose logs paste`.
+
+Point your HTTPS reverse proxy at `127.0.0.1:8080`. Allow your devices to reach the Paste node on tailnet TCP 443, open your public URL and click the greeting.
 
 Sign-in uses the Tailscale device owner's identity. Anyone using that device can sign in as its owner. An empty allowlist disables sign-in. The editor checks your connection every three seconds. Switching tailnets or losing access signs you out and discards unsaved text.
 

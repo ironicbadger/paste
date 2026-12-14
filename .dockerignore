@@ -4,6 +4,6 @@
 !src/
 !src/**
 src/*_test.go
-src/browser.cjs
+src/*.cjs
 !licenses/
 !licenses/**
