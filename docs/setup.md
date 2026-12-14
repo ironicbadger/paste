@@ -34,6 +34,10 @@ Use a single HTTPS origin, e.g. `PUBLIC_URL=https://paste.example.com`. The edit
 - Burn after reading requires an explicit same-origin Reveal form submission. Only one simultaneous reader can obtain the content. GET and HEAD do not consume it. The database deletes the paste before delivery, so a connection failure can lose it. Raw uses an in-browser text/plain blob after reveal, with no reusable server raw URL. Unsaved drafts also open locally. A recipient can still save or screenshot content.
 - Each paste is limited to 256 KiB. Use plain text for unsupported languages. Highlighting runs in a local worker with a time limit and plain text fallback.
 
+## Account menu
+
+The editor shows your first name and profile photo from Tailscale. After verification, the browser loads the image directly from a supported Google, GitHub or Gravatar host without a referrer. The provider can see your IP address. Paste never looks up an email address on Gravatar. If the image is missing or blocked, the menu uses your initial or a generic icon. Public links never load your profile.
+
 ## Boundaries and recovery
 
 The browser talks directly to the private tsnet listener for sign-in. Tailscale WhoIs identifies the connecting device owner. Forwarded IPs and identity headers are ignored. Only the public origin can read the private response in a browser. A single-use ticket expires after 30 seconds and is bound to a browser cookie. The editor checks the same Tailscale owner every three seconds and before library requests or writes. Failed checks sign you out and discard unsaved drafts. Only the private listener can renew access. The server denies access after 15 seconds without renewal, even if logout cannot reach it. A suspended tab can therefore require a new sign-in. The browser cookie lasts up to eight hours. Sign out on shared machines. Anyone using an allowed device can sign in as its owner.

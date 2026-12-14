@@ -3,7 +3,7 @@
 <meta name="color-scheme" content="light dark"><title>Paste</title>
 <link rel="icon" href="/static/bucket.svg?v=8">
 <script src="/static/theme.js?v=12"></script>
-<link rel="stylesheet" href="/static/style.css?v=14">
+<link rel="stylesheet" href="/static/style.css?v=15">
 <link rel="stylesheet" href="/static/themes.css?v=8"></head><body>
 {{end}}
 {{define "bucket"}}<svg class="mark" aria-hidden="true" viewBox="0 0 64 64" fill="none" stroke-linejoin="round" stroke-linecap="round">
@@ -17,6 +17,7 @@
 <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="7.5" r="4"/><path d="M4.5 20c0-3.6 3-5.5 7.5-5.5s7.5 1.9 7.5 5.5"/></svg>
 </button>{{else}}<button type="button" class="theme" popovertarget="appearance" aria-label="Theme and wallpaper" title="Theme and wallpaper"><span aria-hidden="true"></span><span id="theme-name"></span></button>{{end}}
 <div id="appearance" popover>
+{{if .}}<div id="profile"><div class="avatar" aria-hidden="true"></div><b id="profile-name">Account</b></div>{{end}}
 <label>Colour theme<select id="theme"></select></label>
 <div id="paper-label">Wallpaper</div>
 <div id="prints" role="group" aria-labelledby="paper-label">

@@ -100,6 +100,27 @@ async function lockEditor() {
   location.replace("/signed-out");
 }
 
+let profileLoaded = false;
+function showProfile({ name, photo }) {
+  const button = $(".account"),
+    avatar = $("#profile .avatar");
+  if (name) {
+    $("#profile-name").textContent = name;
+    button.title = name;
+    button.setAttribute("aria-label", "Account menu for " + name);
+    button.textContent = avatar.textContent = Array.from(name)[0].toUpperCase();
+  } else avatar.replaceChildren(button.firstElementChild.cloneNode(true));
+  if (!photo) return;
+  const image = new Image();
+  image.alt = "";
+  image.referrerPolicy = "no-referrer";
+  image.onload = () => {
+    if (locked) return;
+    button.replaceChildren(image);
+    avatar.replaceChildren(image.cloneNode());
+  };
+  image.src = photo;
+}
 function verify() {
   if (locked) return Promise.resolve(false);
   if (pending) return pending;
@@ -109,14 +130,21 @@ function verify() {
       if (!cfg.probe) throw Error();
       const r = await fetch(cfg.probe + "/renew", {
         method: "POST",
-        body: new URLSearchParams({ token: cfg.token }),
+        body: new URLSearchParams({
+          token: cfg.token,
+          profile: profileLoaded ? "0" : "1",
+        }),
         credentials: "omit",
         redirect: "error",
         cache: "no-store",
         referrerPolicy: "no-referrer",
         signal: AbortSignal.timeout(4000),
       });
-      if (r.status !== 204) throw Error();
+      if (!profileLoaded && r.status === 200) {
+        const profile = await r.json();
+        if (!locked) showProfile(profile);
+        profileLoaded = true;
+      } else if (r.status !== 204) throw Error();
       if (locked) return false;
       document.body.hidden = false;
       renewTimer = setTimeout(verify, 3000);

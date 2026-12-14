@@ -167,7 +167,9 @@ func TestBrowser(t *testing.T) {
 	site := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { a.handler().ServeHTTP(w, r) }))
 	a.public = "https://" + site.Listener.Addr().String()
 	site.StartTLS()
-	probe := httptest.NewTLSServer(a.probeHandler(func(context.Context, string) (identity, bool) { return identity{"alex", "Alex", 1}, true }))
+	probe := httptest.NewTLSServer(a.probeHandler(func(context.Context, string) (identity, bool) {
+		return identity{login: "alex", name: "Alex", id: 1}, true
+	}))
 	defer probe.Close()
 	a.probe.Store(probe.URL)
 	defer site.Close()
@@ -232,7 +234,7 @@ func TestOneOrigin(t *testing.T) {
 func TestPresence(t *testing.T) {
 	a := fixture(t)
 	h := a.probeHandler(func(_ context.Context, addr string) (identity, bool) {
-		return identity{"alex", "Alex", 1}, addr == "100.64.0.10:9000"
+		return identity{login: "alex", name: "Alex", id: 1}, addr == "100.64.0.10:9000"
 	})
 	for _, tc := range []struct {
 		origin, path, addr string
@@ -257,10 +259,22 @@ func TestPresence(t *testing.T) {
 	}
 }
 
+func TestProfilePhoto(t *testing.T) {
+	for _, raw := range []string{"http://lh3.googleusercontent.com/p", "https://example.org/p", "https://avatars.githubusercontent.com.evil.example/p", "https://x@lh3.googleusercontent.com/p", "data:image/svg+xml,x"} {
+		if profilePhoto(raw) != "" {
+			t.Fatal(raw)
+		}
+	}
+	const valid = "https://lh3.googleusercontent.com/a/photo"
+	if profilePhoto(valid) != valid {
+		t.Fatal("missing profile photo")
+	}
+}
+
 func TestTailnetLogin(t *testing.T) {
 	a := fixture(t)
 	a.allowed = allow("alex@example.com")
-	user := identity{"alex@example.com", "Alex", 101}
+	user := identity{login: "alex@example.com", name: "Alex", id: 101}
 	private := a.probeHandler(func(_ context.Context, addr string) (identity, bool) { return user, addr == "100.64.0.10:1234" })
 	post := func(handler http.Handler, path, data, secret, addr string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", path, strings.NewReader(data))

@@ -220,6 +220,8 @@ func (a *app) manage(w http.ResponseWriter, r *http.Request, sub, csrf string) {
 		case "/signin":
 			http.Redirect(w, r, "/", 303)
 		case "/", "/new", "/manage":
+			h := w.Header()
+			h.Set("Content-Security-Policy", strings.Replace(h.Get("Content-Security-Policy"), "img-src 'self'", "img-src 'self' "+avatarSources, 1))
 			render(w, "editor.html", struct{ CSRF, Public, Probe string }{csrf, a.public, a.allowProbe(w)})
 		case "/static/editor.js":
 			http.FileServerFS(files).ServeHTTP(w, r)

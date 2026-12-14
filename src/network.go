@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -29,7 +30,7 @@ func (a *app) serveProbe(ts *tsnet.Server) {
 					if peer.Node.IsTagged() || peer.Node.Sharer != 0 || peer.UserProfile == nil || peer.UserProfile.ID == 0 || peer.UserProfile.ID != peer.Node.User || !validSub(peer.UserProfile.LoginName) {
 						return identity{}, false
 					}
-					user := identity{login: peer.UserProfile.LoginName, id: int64(peer.UserProfile.ID)}
+					user := identity{photo: peer.UserProfile.ProfilePicURL, login: peer.UserProfile.LoginName, id: int64(peer.UserProfile.ID)}
 					if parts := strings.Fields(peer.UserProfile.DisplayName); len(parts) > 0 && !strings.Contains(parts[0], "@") {
 						user.name = parts[0]
 					}
@@ -45,8 +46,24 @@ func (a *app) serveProbe(ts *tsnet.Server) {
 }
 
 type identity struct {
-	login, name string
-	id          int64
+	login, name, photo string
+	id                 int64
+}
+
+// Only the authenticated editor can load pictures, from known avatar hosts.
+const avatarSources = "https://lh3.googleusercontent.com https://avatars.githubusercontent.com https://www.gravatar.com https://secure.gravatar.com https://gravatar.com"
+
+func profilePhoto(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.Scheme != "https" {
+		return ""
+	}
+	for _, origin := range strings.Fields(avatarSources) {
+		if "https://"+u.Host == origin {
+			return u.String()
+		}
+	}
+	return ""
 }
 
 func (a *app) probeHandler(known func(context.Context, string) (identity, bool)) http.Handler {
@@ -94,6 +111,10 @@ func (a *app) probeHandler(known func(context.Context, string) (identity, bool))
 			}
 			if n, err := result.RowsAffected(); err != nil || n != 1 {
 				fail(w, 403)
+				return
+			}
+			if r.PostFormValue("profile") == "1" {
+				send(w, map[string]string{"name": user.name, "photo": profilePhoto(user.photo)})
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)

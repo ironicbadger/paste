@@ -115,6 +115,9 @@ const [, , site] = process.argv;
     await checkStatic(p);
     await p.getByRole("button", { name: "Account menu" }).click();
     assert(await p.isVisible("#sign-out"));
+    await p.waitForSelector('#profile-name:text("Alex")');
+    assert.equal(await p.innerText("#profile .avatar"),"A");
+    assert.equal(await p.innerText(".account"),"A");
     assert.equal(
       await p.getAttribute("[data-print=grove]", "aria-pressed"),
       "true",
